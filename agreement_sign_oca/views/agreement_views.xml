@@ -15,7 +15,7 @@
                     type="object"
                     class="btn-primary"
                     help="Create adn sent signature request for this agreement."
-                    invisible="sign_request_count > 0"
+                    attrs="{'invisible': [('sign_request_count', '>', 0)]}"
                 />
             </xpath>
             <xpath expr="//div[hasclass('oe_button_box')]" position="inside">
@@ -25,7 +25,7 @@
                     name="action_view_sign_requests"
                     icon="fa-pencil-square-o"
                     groups="sign_oca.sign_oca_group_user"
-                    invisible="sign_request_count == 0"
+                    attrs="{'invisible': [('sign_request_count', '=', 0)]}"
                 >
                     <field
                         name="sign_request_count"

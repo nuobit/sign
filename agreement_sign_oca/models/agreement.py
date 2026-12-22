@@ -3,15 +3,13 @@
 # License LGPL-3.0 or later (http://www.gnu.org/licenses/lgpl).
 import base64
 
-from odoo import Command, api, fields, models
+from odoo import Command, _, api, fields, models
 from odoo.exceptions import ValidationError
 
 
 class Agreement(models.Model):
     _inherit = "agreement"
 
-    # Disable log to avoid 'Not implemented...' errors on ORM write operations
-    signed_contract = fields.Binary(string="Signed Document", tracking=False)
     # This field is stored as a help to filter by.
     sign_request_ids = fields.One2many(
         comodel_name="sign.oca.request",
@@ -43,13 +41,11 @@ class Agreement(models.Model):
         signers_list = []
         if not self.partner_contact_id:
             raise ValidationError(
-                self.env._(
-                    "The agreement must have an assigned contact (counterparty)."
-                )
+                _("The agreement must have an assigned contact (counterparty).")
             )
         if not self.partner_contact_id.email:
             raise ValidationError(
-                self.env._(
+                _(
                     "The agreement's counterparty contact "
                     "does not have an email configured."
                 )
@@ -63,7 +59,7 @@ class Agreement(models.Model):
         )
         if not customer_role:
             raise ValidationError(
-                self.env._(
+                _(
                     "The 'Customer' role for the signature "
                     "was not found. Please update 'agreement' module."
                 )
@@ -73,7 +69,7 @@ class Agreement(models.Model):
         )
         if not company_signer_role:
             raise ValidationError(
-                self.env._(
+                _(
                     "The 'Agreement Company Signatory Person' role for the signature "
                     "was not found. Please update 'agreement_sign_oca' module."
                 )
@@ -89,7 +85,7 @@ class Agreement(models.Model):
             )
         else:
             raise ValidationError(
-                self.env._(
+                _(
                     "Please set a Primary Contact in order to set the "
                     "signatory person of the counterpart in this document"
                 )
@@ -97,14 +93,14 @@ class Agreement(models.Model):
 
         if not self.company_contact_id:
             raise ValidationError(
-                self.env._(
+                _(
                     "Please set a Company Primary Contact in order to set "
                     "the signatory person of the company in this document"
                 )
             )
         if not self.company_contact_id.user_ids:
             raise ValidationError(
-                self.env._("Please create a user for their company signatory person")
+                _("Please create a user for their company signatory person")
             )
         else:
             signers_list.append(
