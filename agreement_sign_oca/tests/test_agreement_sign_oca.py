@@ -240,6 +240,17 @@ class TestAgreementSignOca(BaseCommon):
             self.agreement_a.company_signed_date, fields.Date.to_date("2023-07-01")
         )
 
+    def test_action_send_signed_request_filename(self):
+        """The signed document is saved as a PDF whatever the agreement's title."""
+        self.agreement_a.name = "Contract v1.2"
+        action = self.agreement_a.action_send_for_signature()
+        sign_request = self.env["sign.oca.request"].browse(action["res_id"])
+        for signer in sign_request.signer_ids:
+            signer.signed_on = "2023-01-01 12:00:00"
+        sign_request.state = "2_signed"
+        sign_request.action_send_signed_request()
+        self.assertEqual(self.agreement_a.signed_contract_filename, "Contract v1.2.pdf")
+
     def test_action_send_signed_request_state_not_signed(self):
         """Test that agreement is not updated if request is not signed."""
         sign_request = self.env["sign.oca.request"].create(
