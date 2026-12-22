@@ -1,4 +1,5 @@
 # Copyright 2023 Dixmit
+# Copyright 2026 NuoBiT Solutions SL - Eric Antones <eantones@nuobit.com>
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl).
 
 import base64
@@ -94,6 +95,28 @@ class TestSign(TransactionCase):
         self.request.signer_ids.partner_id = user.partner_id
         groups = users.sign_oca_request_user_count()
         self.assertEqual([group["total_records"] for group in groups], [1])
+
+    def test_request_rule_company(self):
+        company = self.env["res.company"].create({"name": "Test company"})
+        user = new_test_user(
+            self.env,
+            login="sign_company",
+            groups="sign_oca.sign_oca_group_manager",
+            company_id=self.env.company.id,
+            company_ids=[(6, 0, [self.env.company.id, company.id])],
+        )
+        own = {"allowed_company_ids": [self.env.company.id]}
+        other = {"allowed_company_ids": [company.id]}
+        requests = self.env["sign.oca.request"].with_user(user)
+        domain = [("id", "=", self.request.id)]
+        self.assertEqual(requests.with_context(**own).search(domain), self.request)
+        self.assertFalse(requests.with_context(**other).search(domain))
+        signers = self.env["sign.oca.request.signer"].with_user(user)
+        domain = [("id", "=", self.request.signer_ids.id)]
+        self.assertEqual(
+            signers.with_context(**own).search(domain), self.request.signer_ids
+        )
+        self.assertFalse(signers.with_context(**other).search(domain))
 
     def test_template_configuration(self):
         self.assertFalse(self.template.get_info()["items"])
