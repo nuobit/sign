@@ -5,7 +5,7 @@
 
 import base64
 
-from odoo import Command
+from odoo import Command, fields
 from odoo.exceptions import UserError, ValidationError
 from odoo.tests.common import new_test_user
 
@@ -221,6 +221,24 @@ class TestAgreementSignOca(BaseCommon):
         self.assertEqual(self.agreement_a.partner_signed_user_id, self.subpartner_a)
         self.assertTrue(self.agreement_a.company_signed_date)
         self.assertEqual(self.agreement_a.company_signed_user_id, self.user_company)
+
+    def test_action_send_signed_request_signing_day(self):
+        """The day is the one of the time zone of the request's responsible."""
+        self.user_a.tz = "Europe/Madrid"
+        action = self.agreement_a.with_user(self.user_a).action_send_for_signature()
+        sign_request = self.env["sign.oca.request"].browse(action["res_id"])
+        self.assertEqual(sign_request.user_id, self.user_a)
+        # 00:30 of the next day in Madrid
+        for signer in sign_request.signer_ids:
+            signer.signed_on = "2023-06-30 22:30:00"
+        sign_request.state = "2_signed"
+        sign_request.action_send_signed_request()
+        self.assertEqual(
+            self.agreement_a.partner_signed_date, fields.Date.to_date("2023-07-01")
+        )
+        self.assertEqual(
+            self.agreement_a.company_signed_date, fields.Date.to_date("2023-07-01")
+        )
 
     def test_action_send_signed_request_state_not_signed(self):
         """Test that agreement is not updated if request is not signed."""
