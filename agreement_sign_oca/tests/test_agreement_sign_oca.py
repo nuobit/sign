@@ -1,5 +1,6 @@
 # Copyright 2023-2024 Tecnativa - Víctor Martínez
 # Copyright 2025 - APSL-Nagarro - Miquel Alzanillas
+# Copyright 2026 NuoBiT Solutions SL - Eric Antones <eantones@nuobit.com>
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl).
 
 import base64
@@ -118,6 +119,39 @@ class TestAgreementSignOca(BaseCommon):
         self.assertIn(
             self.company_signatory_person, sign_request.signer_ids.mapped("partner_id")
         )
+
+    def test_request_signature_after_cancelled_request(self):
+        """A new request can be made only once the previous one is cancelled."""
+        self.assertTrue(self.agreement_a.can_request_signature)
+        action = self.agreement_a.action_send_for_signature()
+        sign_request = self.env["sign.oca.request"].browse(action["res_id"])
+        self.assertEqual(sign_request.state, "1_draft")
+        self.assertFalse(self.agreement_a.can_request_signature)
+        sign_request.action_send()
+        self.assertEqual(sign_request.state, "0_sent")
+        self.assertFalse(self.agreement_a.can_request_signature)
+        sign_request.cancel()
+        self.assertTrue(self.agreement_a.can_request_signature)
+        self.assertEqual(self.agreement_a.sign_request_count, 1)
+        self.agreement_a.action_send_for_signature()
+        self.assertEqual(self.agreement_a.sign_request_count, 2)
+        self.assertFalse(self.agreement_a.can_request_signature)
+
+    def test_request_signature_archived_request(self):
+        """An archived request can still be signed, so it counts."""
+        action = self.agreement_a.action_send_for_signature()
+        sign_request = self.env["sign.oca.request"].browse(action["res_id"])
+        sign_request.action_send()
+        sign_request.active = False
+        self.assertFalse(self.agreement_a.can_request_signature)
+
+    def test_request_signature_request_of_another_user(self):
+        """A request that the user cannot see counts too."""
+        self.agreement_a.action_send_for_signature()
+        self.env.invalidate_all()
+        agreement = self.agreement_a.with_user(self.user_b)
+        self.assertFalse(agreement.sign_request_ids)
+        self.assertFalse(agreement.can_request_signature)
 
     def test_action_send_for_signature_no_partner(self):
         """Test that the action raises an error if the agreement has no partner."""

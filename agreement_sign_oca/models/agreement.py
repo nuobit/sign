@@ -1,5 +1,6 @@
 # Copyright 2023-2024 Tecnativa - Víctor Martínez
 # Copyright 2025 - APSL-Nagarro - Miquel Alzanillas
+# Copyright 2026 NuoBiT Solutions SL - Eric Antones <eantones@nuobit.com>
 # License LGPL-3.0 or later (http://www.gnu.org/licenses/lgpl).
 import base64
 
@@ -22,6 +23,10 @@ class Agreement(models.Model):
         compute_sudo=True,
         store=True,
     )
+    can_request_signature = fields.Boolean(
+        compute="_compute_can_request_signature",
+        compute_sudo=True,
+    )
 
     @api.depends("sign_request_ids")
     def _compute_sign_request_count(self):
@@ -35,6 +40,16 @@ class Agreement(models.Model):
         }
         for item in self:
             item.sign_request_count = mapped_data.get(item.id, 0)
+
+    @api.depends("sign_request_ids.state")
+    def _compute_can_request_signature(self):
+        # Archived requests count too: their signers can still sign them
+        requests = self.env["sign.oca.request"].with_context(active_test=False)
+        live_requests = requests.search(
+            [("agreement_id", "in", self.ids), ("state", "!=", "3_cancel")]
+        )
+        for item in self:
+            item.can_request_signature = item._origin not in live_requests.agreement_id
 
     def action_send_for_signature(self):
         self.ensure_one()

@@ -7,6 +7,7 @@
         <field name="arch" type="xml">
             <field name="code" position="after">
                 <field name="sign_request_count" invisible="1" />
+                <field name="can_request_signature" invisible="1" />
             </field>
             <xpath expr="//header" position="inside">
                 <button
@@ -15,7 +16,7 @@
                     type="object"
                     class="btn-primary"
                     help="Create adn sent signature request for this agreement."
-                    attrs="{'invisible': [('sign_request_count', '>', 0)]}"
+                    attrs="{'invisible': [('can_request_signature', '=', False)]}"
                 />
             </xpath>
             <xpath expr="//div[hasclass('oe_button_box')]" position="inside">
