@@ -54,6 +54,9 @@ class SignOcaRequest(models.Model):
                         if signer.partner_id.user_ids:
                             signer_company_contact_id = signer.partner_id.user_ids[0].id
                         signed_company_on = signed_on
+                filename = request.name
+                if not filename.lower().endswith(".pdf"):
+                    filename = f"{filename}.pdf"
                 vals = {
                     "partner_signed_date": signed_partner_on,
                     "partner_signed_user_id": signer_partner_contact_id,
@@ -61,7 +64,7 @@ class SignOcaRequest(models.Model):
                     "company_signed_user_id": signer_company_contact_id,
                     "stage_id": signed_stage_id,
                     "signed_contract": request.data,
-                    "signed_contract_filename": request.name,
+                    "signed_contract_filename": filename,
                 }
                 vals = {k: v for k, v in vals.items() if v}
                 if vals:
