@@ -255,16 +255,21 @@ class SignOcaRequest(models.Model):
         self._set_action_log("validate")
         self.state = "0_sent"
         for signer in self.signer_ids:
-            signer._portal_ensure_token()
+            signer_sudo = signer.sudo()
+            signer_sudo._portal_ensure_token()
             if sign_now and signer.partner_id == self.env.user.partner_id:
                 continue
             render_result = self.env["ir.qweb"]._render(
                 "sign_oca.sign_oca_template_mail",
-                {"record": signer, "body": message, "link": signer.access_url},
+                {"record": signer, "body": message, "link": signer_sudo.access_url},
                 engine="ir.qweb",
                 minimal_qcontext=True,
             )
             self.env["mail.thread"].message_notify(
+                # The author of a message can read it, and this one has the link
+                # that signs as the signer
+                author_id=False,
+                email_from=self.env.user.email_formatted,
                 body=render_result,
                 partner_ids=signer.partner_id.ids,
                 subject=_("New document to sign"),
@@ -382,6 +387,43 @@ class SignOcaRequestSigner(models.Model):
     altered_hash = fields.Boolean(compute="_compute_altered_hash")
     latitude = fields.Float()
     longitude = fields.Float()
+    # Whoever has the token signs as the signer. The groups of a stored field do not
+    # stop a search or a group by on it, so its column is kept out of the ORM, as
+    # auth_totp does with the secret of the user.
+    access_token = fields.Char(
+        compute="_compute_access_token",
+        inverse="_inverse_access_token",
+        groups="base.group_system",
+    )
+    access_url = fields.Char(groups="base.group_system")
+
+    def init(self):
+        res = super().init()
+        if not tools.sql.column_exists(self.env.cr, self._table, "access_token"):
+            tools.sql.create_column(self.env.cr, self._table, "access_token", "varchar")
+        return res
+
+    def _compute_access_token(self):
+        # The code can read a computed field whatever its groups are
+        self.check_field_access_rights("read", ["access_token"])
+        tokens = {}
+        if self.ids:
+            self.env.cr.execute(
+                "SELECT id, access_token FROM sign_oca_request_signer WHERE id IN %s",
+                (tuple(self.ids),),
+            )
+            tokens = dict(self.env.cr.fetchall())
+        for signer in self:
+            signer.access_token = tokens.get(signer._origin.id)
+
+    def _inverse_access_token(self):
+        # The creation of a record does not check the groups of its fields
+        self.check_field_access_rights("write", ["access_token"])
+        for signer in self:
+            self.env.cr.execute(
+                "UPDATE sign_oca_request_signer SET access_token = %s WHERE id = %s",
+                (signer.access_token or None, signer.id),
+            )
 
     @api.depends("request_id.record_ref")
     def _compute_model(self):
@@ -445,7 +487,7 @@ class SignOcaRequestSigner(models.Model):
         return {
             "target": "new",
             "type": "ir.actions.act_url",
-            "url": self.access_url,
+            "url": self.sudo().access_url,
         }
 
     def action_sign(self, items, access_token=False, latitude=False, longitude=False):
@@ -513,7 +555,7 @@ class SignOcaRequestSigner(models.Model):
         self.request_id.action_send_signed_request()
         return {
             "type": "ir.actions.act_url",
-            "url": self.access_url,
+            "url": self.sudo().access_url,
         }
 
     def _check_sign_access(self, access_token=False):
@@ -522,8 +564,8 @@ class SignOcaRequestSigner(models.Model):
             return
         if (
             access_token
-            and self.access_token
-            and tools.consteq(access_token, self.access_token)
+            and self.sudo().access_token
+            and tools.consteq(access_token, self.sudo().access_token)
         ):
             return
         raise AccessError(_("You are not allowed to sign this document."))

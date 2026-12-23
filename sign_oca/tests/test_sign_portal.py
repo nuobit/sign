@@ -2,6 +2,7 @@
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl).
 
 import base64
+import json
 
 from odoo.modules.module import get_module_resource
 from odoo.tests.common import HttpCase, tagged
@@ -71,6 +72,21 @@ class TestSign(HttpCase):
             val = self.request.signer_ids.get_info()["items"][key].copy()
             val["value"] = "My Name"
             data[key] = val
+
+    def test_portal_sign_from_the_link(self):
+        """The signer signs with the link, without logging in."""
+        self.request.action_send()
+        signer = self.request.signer_ids
+        items = {str(self.item["id"]): {"value": "My Name"}}
+        self.authenticate(None, None)
+        response = self.url_open(
+            f"/sign_oca/sign/{signer.id}/{signer.access_token}",
+            data=json.dumps({"params": {"items": items}}),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertNotIn("error", response.json())
+        self.env.invalidate_all()
+        self.assertEqual(self.request.state, "2_signed")
 
     def _download(self, sign_request):
         return self.url_open(

@@ -1,9 +1,10 @@
 # Copyright 2026 Data Dance s.r.o.
+# Copyright 2026 NuoBiT Solutions SL - Eric Antones <eantones@nuobit.com>
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl).
 
 import base64
 
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, UserError
 from odoo.tools import misc
 
 from odoo.addons.base.tests.common import BaseCommon
@@ -75,3 +76,76 @@ class TestSignAccess(BaseCommon):
         signer.action_sign(self._items(), access_token=self.signer.access_token)
         self.assertTrue(self.signer.signed_on)
         self.assertEqual(self.request.state, "2_signed")
+
+    def _assert_token_refused(self, user):
+        self.env.flush_all()
+        self.env.invalidate_all()
+        signer = self.signer.with_user(user)
+        self.assertEqual(signer.partner_id, self.signer_partner)
+        with self.assertRaises(AccessError):
+            signer.read(["access_token"])
+        with self.assertRaises(AccessError):
+            signer.read(["access_url"])
+        with self.assertRaises(AccessError):
+            signer.get_portal_url()
+        with self.assertRaises(UserError):
+            signer.read_group([], ["access_token"], ["access_token"])
+
+    def test_token_refused_to_a_follower(self):
+        self._assert_token_refused(self.sign_user)
+
+    def test_token_refused_to_all_documents(self):
+        self.request.message_unsubscribe(partner_ids=self.sign_user.partner_id.ids)
+        self.sign_user.groups_id = self.env.ref("sign_oca.sign_oca_group_manager")
+        self._assert_token_refused(self.sign_user)
+
+    def test_token_refused_to_a_colleague(self):
+        company = self.env["res.partner"].create(
+            {"name": "Signer company", "is_company": True}
+        )
+        self.signer_partner.parent_id = company
+        self.sign_user.partner_id.parent_id = company
+        self.sign_user.groups_id = self.env.ref("base.group_user")
+        self._assert_token_refused(self.sign_user)
+
+    def test_token_not_chosen_by_the_user(self):
+        """Who makes a request cannot choose the token of its signers."""
+        signers = self.env["sign.oca.request.signer"].with_user(self.sign_user)
+        values = {
+            "request_id": self.request.id,
+            "partner_id": self.signer_partner.id,
+            "role_id": self.role.id,
+        }
+        signer = signers.create(values)
+        with self.assertRaises(AccessError):
+            signer.write({"access_token": "chosen-token"})
+        with self.assertRaises(AccessError):
+            signers.create({**values, "access_token": "chosen-token"})
+
+    def test_sender_does_not_read_the_link(self):
+        """The link goes in the mail, out of the reach of who sends the request."""
+        self.sign_user.email = "sign_user@example.com"
+        request = self.request.with_user(self.sign_user).copy()
+        request.action_send()
+        token = request.sudo().signer_ids.access_token
+        mail = self.env["mail.mail"].search([("body_html", "like", token)])
+        self.assertEqual(mail.recipient_ids, self.signer_partner)
+        self.assertEqual(mail.email_from, self.sign_user.email_formatted)
+        messages = self.env["mail.message"].with_user(self.sign_user)
+        self.assertFalse(messages.search([("body", "like", token)]))
+
+    def test_sender_who_signs_gets_the_mail(self):
+        self.sign_user.email = "sign_user@example.com"
+        request = self.request.with_user(self.sign_user).copy()
+        request.signer_ids.partner_id = self.sign_user.partner_id
+        request.action_send()
+        token = request.sudo().signer_ids.access_token
+        mail = self.env["mail.mail"].search([("body_html", "like", token)])
+        self.assertEqual(mail.recipient_ids, self.sign_user.partner_id)
+
+    def test_signer_opens_their_own_link(self):
+        self.signer.partner_id = self.sign_user.partner_id
+        self.env.flush_all()
+        self.env.invalidate_all()
+        action = self.signer.with_user(self.sign_user).sign()
+        self.assertEqual(action["url"], self.signer.access_url)
