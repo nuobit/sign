@@ -149,3 +149,54 @@ class TestSignAccess(BaseCommon):
         self.env.invalidate_all()
         action = self.signer.with_user(self.sign_user).sign()
         self.assertEqual(action["url"], self.signer.access_url)
+
+    def test_signer_not_added_to_a_request_of_others(self):
+        """Nobody joins, as one more signer, a request that they may not change."""
+        self.request.message_unsubscribe(partner_ids=self.sign_user.partner_id.ids)
+        followed_request = self.request.copy()
+        followed_request.message_subscribe(partner_ids=self.sign_user.partner_id.ids)
+        signers = self.env["sign.oca.request.signer"].with_user(self.sign_user)
+        signers = signers.with_context(default_request_id=followed_request.id)
+        values = {"partner_id": self.sign_user.partner_id.id, "role_id": self.role.id}
+        with self.assertRaises(AccessError):
+            signers.create([values, {**values, "request_id": self.request.id}, values])
+
+    def test_signer_not_added_by_a_default(self):
+        self.request.message_unsubscribe(partner_ids=self.sign_user.partner_id.ids)
+        signers = self.env["sign.oca.request.signer"].with_user(self.sign_user)
+        values = {"partner_id": self.sign_user.partner_id.id, "role_id": self.role.id}
+        with self.assertRaises(AccessError):
+            signers.with_context(default_request_id=self.request.id).create(values)
+        self.env["ir.default"].with_user(self.sign_user).set(
+            "sign.oca.request.signer", "request_id", self.request.id, user_id=True
+        )
+        with self.assertRaises(AccessError):
+            signers.create(values)
+
+    def test_signer_not_moved_to_a_request_of_others(self):
+        own_request = self.request.with_user(self.sign_user).copy()
+        own_request.signer_ids.partner_id = self.sign_user.partner_id
+        self.request.message_unsubscribe(partner_ids=self.sign_user.partner_id.ids)
+        with self.assertRaises(AccessError):
+            own_request.signer_ids.write({"request_id": self.request.id})
+
+    def test_signer_needs_the_right_to_change_requests(self):
+        rights = self.env["ir.model.access"].search(
+            [("model_id.model", "=", "sign.oca.request")]
+        )
+        rights.perm_write = False
+        signers = self.env["sign.oca.request.signer"].with_user(self.sign_user)
+        values = {"partner_id": self.signer_partner.id, "role_id": self.role.id}
+        with self.assertRaises(AccessError):
+            signers.create({**values, "request_id": self.request.id})
+
+    def test_signers_changed_by_who_makes_the_request(self):
+        request = self.request.with_user(self.sign_user).copy()
+        other_request = self.request.with_user(self.sign_user).copy()
+        signers = self.env["sign.oca.request.signer"].with_user(self.sign_user)
+        values = {"partner_id": self.signer_partner.id, "role_id": self.role.id}
+        signer = signers.with_context(default_request_id=request.id).create(values)
+        self.assertEqual(request.signer_count, 2)
+        signer.request_id = other_request
+        self.assertEqual(request.signer_count, 1)
+        self.assertEqual(other_request.signer_count, 2)

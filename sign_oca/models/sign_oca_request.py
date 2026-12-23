@@ -461,6 +461,28 @@ class SignOcaRequestSigner(models.Model):
                 item.request_id.record_ref
             )
 
+    def _check_request_access(self, requests):
+        # The signers of a request may change it: once a signer is saved, it is that
+        # signer who gives the access, so this has to be checked before
+        requests.check_access_rights("write")
+        requests.check_access_rule("write")
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        default_request_id = self.default_get(["request_id"]).get("request_id")
+        requests = self.env["sign.oca.request"]
+        for vals in vals_list:
+            requests |= requests.browse(vals.get("request_id", default_request_id))
+        self._check_request_access(requests)
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if "request_id" in vals:
+            self._check_request_access(
+                self.env["sign.oca.request"].browse(vals["request_id"])
+            )
+        return super().write(vals)
+
     def get_info(self, access_token=False):
         # access_token is kept for API compatibility. It must never be stored:
         # whoever reads it could act as the signer.
