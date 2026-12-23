@@ -367,8 +367,8 @@ class SignOcaRequestSigner(models.Model):
     partner_name = fields.Char(related="partner_id.name")
     partner_id = fields.Many2one("res.partner", required=True, ondelete="restrict")
     role_id = fields.Many2one("sign.oca.role", required=True, ondelete="restrict")
-    signed_on = fields.Datetime(readonly=True)
-    signature_hash = fields.Char(readonly=True)
+    signed_on = fields.Datetime(readonly=True, copy=False)
+    signature_hash = fields.Char(readonly=True, copy=False)
     model = fields.Char(compute="_compute_model", store=True)
     res_id = fields.Integer(compute="_compute_res_id", store=True)
     is_allow_signature = fields.Boolean(compute="_compute_is_allow_signature")
@@ -385,8 +385,8 @@ class SignOcaRequestSigner(models.Model):
         "ir.sequence", copy=False, default=lambda r: r._get_sequence()
     )
     altered_hash = fields.Boolean(compute="_compute_altered_hash")
-    latitude = fields.Float()
-    longitude = fields.Float()
+    latitude = fields.Float(copy=False)
+    longitude = fields.Float(copy=False)
     # Whoever has the token signs as the signer. The groups of a stored field do not
     # stop a search or a group by on it, so its column is kept out of the ORM, as
     # auth_totp does with the secret of the user.

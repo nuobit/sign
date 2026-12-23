@@ -317,6 +317,19 @@ class TestSign(TransactionCase):
         self.assertEqual(stored["role_id"], self.role_customer.id)
         self.assertEqual(self.request.state, "2_signed")
 
+    def test_duplicate_of_a_signed_request_is_to_sign(self):
+        item = self._send_request_to_self()
+        items = {str(item["id"]): {"value": "My Name"}}
+        self.request.signer_ids.action_sign(items, latitude=41.5, longitude=2.5)
+        duplicate = self.request.copy()
+        self.assertFalse(duplicate.signer_ids.signed_on)
+        self.assertFalse(duplicate.signer_ids.signature_hash)
+        self.assertFalse(duplicate.signer_ids.latitude)
+        self.assertFalse(duplicate.signer_ids.longitude)
+        duplicate.action_send()
+        duplicate.signer_ids.action_sign({})
+        self.assertEqual(duplicate.state, "2_signed")
+
     def test_internal_user_request_access(self):
         """A plain internal user only reads the requests where they sign."""
         user = self.env["res.users"].create(
