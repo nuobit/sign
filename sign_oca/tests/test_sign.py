@@ -3,6 +3,7 @@
 
 import base64
 
+from odoo.exceptions import AccessError, ValidationError
 from odoo.modules.module import get_module_resource
 from odoo.tests.common import Form, TransactionCase
 
@@ -275,3 +276,147 @@ class TestSign(TransactionCase):
         signer.inalterable_hash = signer._get_new_hash(signer.secure_sequence_number)
         signer_2.invalidate_recordset()
         self.assertTrue(signer_2.altered_hash)
+
+    def _send_request_to_self(self):
+        item = self.configure_request()
+        self.request.signer_ids.partner_id = self.env.user.partner_id
+        self.request.action_send()
+        return item
+
+    def test_sign_required_field_not_droppable(self):
+        """The required flag is taken from the request, not from the client."""
+        self._send_request_to_self()
+        signer = self.request.signer_ids
+        items = {
+            key: dict(val, required=False, value=False)
+            for key, val in signer.get_info()["items"].items()
+        }
+        with self.assertRaises(ValidationError):
+            signer.action_sign(items)
+        self.assertFalse(signer.signed_on)
+        self.assertEqual(self.request.state, "0_sent")
+
+    def test_sign_only_values_taken_from_client(self):
+        item = self._send_request_to_self()
+        signer = self.request.signer_ids
+        key = str(item["id"])
+        items = {
+            key: dict(
+                signer.get_info()["items"][key],
+                value="My Name",
+                required=False,
+                position_x=50,
+                role_id=self.role_supervisor.id,
+            )
+        }
+        signer.action_sign(items)
+        stored = self.request.signatory_data[key]
+        self.assertEqual(stored["value"], "My Name")
+        self.assertTrue(stored["required"])
+        self.assertEqual(stored["position_x"], 10)
+        self.assertEqual(stored["role_id"], self.role_customer.id)
+        self.assertEqual(self.request.state, "2_signed")
+
+    def test_duplicate_of_a_signed_request_is_to_sign(self):
+        item = self._send_request_to_self()
+        items = {str(item["id"]): {"value": "My Name"}}
+        self.request.signer_ids.action_sign(items, latitude=41.5, longitude=2.5)
+        duplicate = self.request.copy()
+        self.assertFalse(duplicate.signer_ids.signed_on)
+        self.assertFalse(duplicate.signer_ids.signature_hash)
+        self.assertFalse(duplicate.signer_ids.latitude)
+        self.assertFalse(duplicate.signer_ids.longitude)
+        duplicate.action_send()
+        duplicate.signer_ids.action_sign({})
+        self.assertEqual(duplicate.state, "2_signed")
+
+    def test_internal_user_request_access(self):
+        """A plain internal user only reads the requests where they sign."""
+        user = self.env["res.users"].create(
+            {
+                "name": "Plain internal",
+                "login": "plain_internal_sign",
+                "groups_id": [(6, 0, [self.env.ref("base.group_user").id])],
+            }
+        )
+        other_request = self.request.copy({"signer_ids": [(5, 0, 0)]})
+        other_request.write(
+            {
+                "signer_ids": [
+                    (
+                        0,
+                        0,
+                        {
+                            "partner_id": self.signer.id,
+                            "role_id": self.role_customer.id,
+                        },
+                    )
+                ]
+            }
+        )
+        self.env.flush_all()
+        self.env.invalidate_all()
+        requests = self.env["sign.oca.request"].with_user(user)
+        self.assertNotIn(other_request, requests.search([]))
+        with self.assertRaises(AccessError):
+            other_request.with_user(user).data  # noqa: B018
+        # Once the user is a signer, the request is visible
+        other_request.signer_ids.partner_id = user.partner_id
+        self.env.flush_all()
+        self.env.invalidate_all()
+        self.assertIn(other_request, requests.search([]))
+        self.assertTrue(other_request.with_user(user).data)
+
+    def test_sign_user_cannot_write_foreign_requests(self):
+        """ "Own documents only" users cannot change requests of others."""
+        user = self.env["res.users"].create(
+            {
+                "name": "Sign user",
+                "login": "sign_user_own_docs",
+                "groups_id": [
+                    (6, 0, [self.env.ref("sign_oca.sign_oca_group_user").id])
+                ],
+            }
+        )
+        foreign = self.request
+        foreign.message_subscribe(partner_ids=user.partner_id.ids)
+        foreign_other = foreign.copy()
+        self.env.flush_all()
+        self.env.invalidate_all()
+        # Not visible nor editable
+        with self.assertRaises(AccessError):
+            foreign_other.with_user(user).write({"name": "Hacked"})
+        with self.assertRaises(AccessError):
+            foreign_other.signer_ids.with_user(user).write({"signed_on": "2020-01-01"})
+        # The request the user created or follows can be edited
+        own = (
+            self.env["sign.oca.request"]
+            .with_user(user)
+            .create({"data": self.data, "name": "Own"})
+        )
+        own.write({"name": "Own edited"})
+        foreign.with_user(user).write({"name": "Followed"})
+
+    def test_sign_user_log_access(self):
+        """Users only read the logs of the requests they can read."""
+        user = self.env["res.users"].create(
+            {
+                "name": "Sign log user",
+                "login": "sign_user_log",
+                "groups_id": [
+                    (6, 0, [self.env.ref("sign_oca.sign_oca_group_user").id])
+                ],
+            }
+        )
+        self.request.signer_ids[:1].get_info()
+        logs = self.env["sign.oca.request.log"]
+        self.assertTrue(logs.search([("request_id", "=", self.request.id)]))
+        self.env.flush_all()
+        self.env.invalidate_all()
+        self.assertFalse(logs.with_user(user).search([]))
+        self.request.message_subscribe(partner_ids=user.partner_id.ids)
+        self.env.flush_all()
+        self.env.invalidate_all()
+        self.assertTrue(
+            logs.with_user(user).search([("request_id", "=", self.request.id)])
+        )
