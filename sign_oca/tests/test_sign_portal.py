@@ -118,3 +118,21 @@ class TestSign(HttpCase):
         self.assertIn("/web/login", response.headers["Location"])
         self.authenticate("portal", "portal")
         self.assertEqual(self.url_open("/my/sign_requests").status_code, 200)
+
+    def test_my_sign_requests_of_a_contact(self):
+        """The user of a company sees the requests of its contacts, but does not sign."""
+        portal_user = self.env["res.users"].search([("login", "=", "portal")])
+        self.signer.parent_id = portal_user.partner_id
+        self.request.action_send()
+        self.authenticate("portal", "portal")
+        content = self.url_open("/my/sign_requests").text
+        self.assertIn(f"/my/sign/{self.request.id}/download", content)
+        self.assertNotIn(self.request.signer_ids.access_token, content)
+
+    def test_my_sign_requests_own_request(self):
+        portal_user = self.env["res.users"].search([("login", "=", "portal")])
+        self.request.signer_ids.partner_id = portal_user.partner_id
+        self.request.action_send()
+        self.authenticate("portal", "portal")
+        content = self.url_open("/my/sign_requests").text
+        self.assertIn(self.request.signer_ids.access_token, content)

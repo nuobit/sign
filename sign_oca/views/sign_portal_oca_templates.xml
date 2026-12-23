@@ -34,7 +34,7 @@ License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl). -->
                             </t>
                             <t t-else="">
                                 <!-- the document needs to be signed by session partner -->
-                                <t t-if="not sign_request.signed_on">
+                                <t t-if="sign_request.is_allow_signature">
                                     <a
                                         t-att-href="sign_request.get_portal_url()"
                                         target="_blank"
