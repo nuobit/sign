@@ -16,6 +16,7 @@ export class SignOcaPdfPortal extends SignOcaPdfCommon {
     setup() {
         super.setup(...arguments);
         this.to_sign = false;
+        this.signing = false;
         this.signOcaFooter = useRef("sign_oca_footer");
     }
     async willStart() {
@@ -37,7 +38,7 @@ export class SignOcaPdfPortal extends SignOcaPdfCommon {
         this.to_sign = this.to_sign_update;
         if (this.to_sign_update) {
             $(this.signOcaFooter.el).show();
-            $("#sign_oca_button").removeAttr("disabled");
+            $("#sign_oca_button").prop("disabled", this.signing);
         } else {
             $(this.signOcaFooter.el).hide();
             $("#sign_oca_button").prop("disabled", true);
@@ -57,7 +58,12 @@ export class SignOcaPdfPortal extends SignOcaPdfCommon {
         this.checkFilledAll();
         return result;
     }
+    setSigning(signing) {
+        this.signing = signing;
+        this.checkToSign();
+    }
     async _onClickSign() {
+        this.setSigning(true);
         const position = await this.getLocation();
         this.env.services
             .rpc({
@@ -81,6 +87,10 @@ export class SignOcaPdfPortal extends SignOcaPdfCommon {
                 } else {
                     window.location.reload();
                 }
+            })
+            .catch((error) => {
+                this.setSigning(false);
+                throw error;
             });
     }
     _trigger_up(ev) {

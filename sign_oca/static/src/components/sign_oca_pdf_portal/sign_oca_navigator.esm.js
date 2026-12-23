@@ -1,6 +1,9 @@
 /** @odoo-module QWeb **/
 /* global document, window, Event, KeyboardEvent */
 import {_t} from "web.core";
+import {registry} from "@web/core/registry";
+
+const SignRegistry = registry.category("sign_oca");
 
 export function offset(el) {
     const box = el.getBoundingClientRect();
@@ -142,9 +145,20 @@ export function startSignItemNavigator(parent, target, env) {
         navigator.innerText = text;
     }
 
-    function scrollToSignItem({el: item}) {
+    async function scrollToSignItem(signItem) {
+        const {el, data} = signItem;
         setTip(_t("Next"));
-
+        // The element captured at startup may have been destroyed when pdf.js
+        // re-rendered its page; resolve the live one, rendering the page again
+        // if needed.
+        const live = data && data.id ? await parent.getLiveItemElement(data.id) : null;
+        const item = live || (el.isConnected ? el : null);
+        if (!item) {
+            // The page did not render in time: keep this item as the next step
+            // instead of measuring a detached node, so the next click retries it.
+            signItemsToComplete.unshift(signItem);
+            return;
+        }
         _scrollToSignItemPromise(item).then(() => {
             // Define input to deal with input fields if present
             const input = item.querySelector("input");
@@ -200,12 +214,40 @@ export function startSignItemNavigator(parent, target, env) {
         }
     }
 
-    navigator.addEventListener("click", () => {
+    // Required items of this signer that are still empty, pointing at the element
+    // currently in the page (postIframeField replaces it when it renders again).
+    function requiredPendingItems() {
+        return checkSignItemsCompletion
+            .filter(
+                ({data}) =>
+                    data.required && !SignRegistry.get(data.field_type).check(data)
+            )
+            .map((item) => ({
+                ...item,
+                el: (parent.items && parent.items[item.data.id]) || item.el,
+            }));
+    }
+
+    // The navigator is started again each time the fields are placed again:
+    // a listener left by the previous start would play every click twice,
+    // and the signature window would open twice.
+    if (navigator.signOcaOnClick) {
+        navigator.removeEventListener("click", navigator.signOcaOnClick);
+    }
+    navigator.signOcaOnClick = () => {
         if (checkSignItemsCompletion.length > 0) {
+            // The list is consumed one item per click, not per filled item: once it
+            // runs out, only ask to validate when nothing required is left empty
+            // (the Validate button is hidden until then). Otherwise go back to the
+            // empty items, e.g. when the signer closed the signature dialog.
+            if (state.started && signItemsToComplete.length === 0) {
+                signItemsToComplete = requiredPendingItems();
+            }
             goToNextSignItem();
             signItemsToComplete = signItemsToComplete.slice(1);
         }
-    });
+    };
+    navigator.addEventListener("click", navigator.signOcaOnClick);
 
     setTip(_t("Click to start"));
     navigator.focus();

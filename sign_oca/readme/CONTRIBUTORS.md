@@ -3,3 +3,5 @@
   - Víctor Martínez
 - [Kencove](https://www.kencove.com):
   - Mohamed Alkobrosli
+- [NuoBiT Solutions SL](https://www.nuobit.com)
+  - Eric Antones \<<eantones@nuobit.com>\>

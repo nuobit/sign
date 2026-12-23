@@ -52,7 +52,10 @@ export class SignOcaConfigure extends SignOcaPdfCommon {
             "click",
             (ev) => {
                 if (this.contextMenu && !this.creatingItem) {
-                    if (this.contextMenu[0].contains(ev.target)) {
+                    if (
+                        this.contextMenu[0].contains(ev.target) &&
+                        ev.target.dataset.page
+                    ) {
                         this.creatingItem = true;
                         this.env.services
                             .rpc({
