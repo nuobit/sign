@@ -1,10 +1,11 @@
 # Copyright 2023-2024 Tecnativa - Víctor Martínez
 # Copyright 2025 - APSL-Nagarro - Miquel Alzanillas
+# Copyright 2026 NuoBiT Solutions SL - Eric Antones <eantones@nuobit.com>
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl).
 
 import base64
 
-from odoo import Command
+from odoo import Command, fields
 from odoo.exceptions import UserError, ValidationError
 from odoo.tests.common import new_test_user
 
@@ -119,6 +120,39 @@ class TestAgreementSignOca(BaseCommon):
             self.company_signatory_person, sign_request.signer_ids.mapped("partner_id")
         )
 
+    def test_request_signature_after_cancelled_request(self):
+        """A new request can be made only once the previous one is cancelled."""
+        self.assertTrue(self.agreement_a.can_request_signature)
+        action = self.agreement_a.action_send_for_signature()
+        sign_request = self.env["sign.oca.request"].browse(action["res_id"])
+        self.assertEqual(sign_request.state, "1_draft")
+        self.assertFalse(self.agreement_a.can_request_signature)
+        sign_request.action_send()
+        self.assertEqual(sign_request.state, "0_sent")
+        self.assertFalse(self.agreement_a.can_request_signature)
+        sign_request.cancel()
+        self.assertTrue(self.agreement_a.can_request_signature)
+        self.assertEqual(self.agreement_a.sign_request_count, 1)
+        self.agreement_a.action_send_for_signature()
+        self.assertEqual(self.agreement_a.sign_request_count, 2)
+        self.assertFalse(self.agreement_a.can_request_signature)
+
+    def test_request_signature_archived_request(self):
+        """An archived request can still be signed, so it counts."""
+        action = self.agreement_a.action_send_for_signature()
+        sign_request = self.env["sign.oca.request"].browse(action["res_id"])
+        sign_request.action_send()
+        sign_request.active = False
+        self.assertFalse(self.agreement_a.can_request_signature)
+
+    def test_request_signature_request_of_another_user(self):
+        """A request that the user cannot see counts too."""
+        self.agreement_a.action_send_for_signature()
+        self.env.invalidate_all()
+        agreement = self.agreement_a.with_user(self.user_b)
+        self.assertFalse(agreement.sign_request_ids)
+        self.assertFalse(agreement.can_request_signature)
+
     def test_action_send_for_signature_no_partner(self):
         """Test that the action raises an error if the agreement has no partner."""
         agreement_no_partner = self.agreement_model.create(
@@ -187,6 +221,35 @@ class TestAgreementSignOca(BaseCommon):
         self.assertEqual(self.agreement_a.partner_signed_user_id, self.subpartner_a)
         self.assertTrue(self.agreement_a.company_signed_date)
         self.assertEqual(self.agreement_a.company_signed_user_id, self.user_company)
+
+    def test_action_send_signed_request_signing_day(self):
+        """The day is the one of the time zone of the request's responsible."""
+        self.user_a.tz = "Europe/Madrid"
+        action = self.agreement_a.with_user(self.user_a).action_send_for_signature()
+        sign_request = self.env["sign.oca.request"].browse(action["res_id"])
+        self.assertEqual(sign_request.user_id, self.user_a)
+        # 00:30 of the next day in Madrid
+        for signer in sign_request.signer_ids:
+            signer.signed_on = "2023-06-30 22:30:00"
+        sign_request.state = "2_signed"
+        sign_request.action_send_signed_request()
+        self.assertEqual(
+            self.agreement_a.partner_signed_date, fields.Date.to_date("2023-07-01")
+        )
+        self.assertEqual(
+            self.agreement_a.company_signed_date, fields.Date.to_date("2023-07-01")
+        )
+
+    def test_action_send_signed_request_filename(self):
+        """The signed document is saved as a PDF whatever the agreement's title."""
+        self.agreement_a.name = "Contract v1.2"
+        action = self.agreement_a.action_send_for_signature()
+        sign_request = self.env["sign.oca.request"].browse(action["res_id"])
+        for signer in sign_request.signer_ids:
+            signer.signed_on = "2023-01-01 12:00:00"
+        sign_request.state = "2_signed"
+        sign_request.action_send_signed_request()
+        self.assertEqual(self.agreement_a.signed_contract_filename, "Contract v1.2.pdf")
 
     def test_action_send_signed_request_state_not_signed(self):
         """Test that agreement is not updated if request is not signed."""

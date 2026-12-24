@@ -1,5 +1,6 @@
 # Copyright 2023 Tecnativa - Víctor Martínez
 # Copyright 2025 - APSL-Nagarro - Miquel Alzanillas
+# Copyright 2026 NuoBiT Solutions SL - Eric Antones <eantones@nuobit.com>
 # License LGPL-3.0 or later (http://www.gnu.org/licenses/lgpl).
 from odoo import api, fields, models
 
@@ -41,14 +42,21 @@ class SignOcaRequest(models.Model):
                 signer_partner_contact_id = False
                 signed_company_on = False
                 signer_company_contact_id = False
+                request_tz = request.with_context(tz=request.user_id.tz)
                 for signer in request.signer_ids:
+                    signed_on = fields.Datetime.context_timestamp(
+                        request_tz, signer.signed_on
+                    )
                     if signer.role_id == customer_role:
                         signer_partner_contact_id = signer.partner_id.id
-                        signed_partner_on = signer.signed_on
+                        signed_partner_on = signed_on
                     elif signer.role_id == company_signer_role:
                         if signer.partner_id.user_ids:
                             signer_company_contact_id = signer.partner_id.user_ids[0].id
-                        signed_company_on = signer.signed_on
+                        signed_company_on = signed_on
+                filename = request.name
+                if not filename.lower().endswith(".pdf"):
+                    filename = f"{filename}.pdf"
                 vals = {
                     "partner_signed_date": signed_partner_on,
                     "partner_signed_user_id": signer_partner_contact_id,
@@ -56,7 +64,7 @@ class SignOcaRequest(models.Model):
                     "company_signed_user_id": signer_company_contact_id,
                     "stage_id": signed_stage_id,
                     "signed_contract": request.data,
-                    "signed_contract_filename": request.name,
+                    "signed_contract_filename": filename,
                 }
                 vals = {k: v for k, v in vals.items() if v}
                 if vals:
