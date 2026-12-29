@@ -1,5 +1,6 @@
 # Copyright 2026 Data Dance s.r.o.
 # Copyright 2026 NuoBiT Solutions SL - Eric Antones <eantones@nuobit.com>
+# Copyright 2026 NuoBiT Solutions SL - Deniz Gallo <dgallo@nuobit.com>
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl).
 
 import base64
@@ -169,6 +170,20 @@ class TestSignAccess(BaseCommon):
         self.env.invalidate_all()
         action = self.signer.with_user(self.sign_user).sign()
         self.assertEqual(action["url"], self.signer.access_url)
+
+    def test_follower_writes_to_the_signer(self):
+        self.env.flush_all()
+        self.env.invalidate_all()
+        message = self.signer.with_user(self.sign_user).message_post(
+            body="Please sign",
+            partner_ids=self.signer_partner.ids,
+            message_type="comment",
+            subtype_xmlid="mail.mt_comment",
+            mail_auto_delete=False,
+        )
+        mail = self.env["mail.mail"].search([("mail_message_id", "=", message.id)])
+        self.assertEqual(mail.recipient_ids, self.signer_partner)
+        self.assertIn(self.signer.access_token, mail.body_html)
 
     def test_signer_not_added_to_a_request_of_others(self):
         """Nobody joins, as one more signer, a request that they may not change."""

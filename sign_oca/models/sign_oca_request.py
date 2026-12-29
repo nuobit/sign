@@ -1,4 +1,5 @@
 # Copyright 2023 Dixmit
+# Copyright 2026 NuoBiT Solutions SL - Deniz Gallo <dgallo@nuobit.com>
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl).
 
 import hashlib
@@ -574,6 +575,10 @@ class SignOcaRequestSigner(models.Model):
         ):
             return
         raise AccessError(self.env._("You are not allowed to sign this document."))
+
+    def _sign_token(self, pid):
+        # sudo: the user who writes in the chatter may not read the token
+        return super(SignOcaRequestSigner, self.sudo())._sign_token(pid)
 
     def _check_signable(self, item):
         if not item["required"]:
