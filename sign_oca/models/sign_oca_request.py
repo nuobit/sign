@@ -1,4 +1,5 @@
 # Copyright 2023 Dixmit
+# Copyright 2026 NuoBiT Solutions SL - Deniz Gallo <dgallo@nuobit.com>
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl).
 
 import hashlib
@@ -15,10 +16,10 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Image, Paragraph
 
-from odoo import api, fields, models
-from odoo.exceptions import UserError, ValidationError
+from odoo import SUPERUSER_ID, api, fields, models
+from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.http import request
-from odoo.tools import float_repr
+from odoo.tools import consteq, float_repr, sql
 from odoo.tools.pdf import PdfReader, PdfWriter
 
 _logger = logging.getLogger(__name__)
@@ -247,16 +248,22 @@ class SignOcaRequest(models.Model):
         self._set_action_log("validate")
         self.state = "0_sent"
         for signer in self.signer_ids:
-            signer._portal_ensure_token()
+            signer_sudo = signer.sudo()
+            signer_sudo._portal_ensure_token()
             if sign_now and signer.partner_id == self.env.user.partner_id:
                 continue
             render_result = self.env["ir.qweb"]._render(
                 "sign_oca.sign_oca_template_mail",
-                {"record": signer, "body": message, "link": signer.access_url},
+                {"record": signer, "body": message, "link": signer_sudo.access_url},
                 engine="ir.qweb",
                 minimal_qcontext=True,
             )
-            self.env["mail.thread"].message_notify(
+            # The author and the creator of a message can read it, and this one has the
+            # link that signs as the signer
+            mail_thread = self.env["mail.thread"].with_user(SUPERUSER_ID)
+            mail_thread.with_company(self.env.company).message_notify(
+                author_id=False,
+                email_from=self.env.user.email_formatted,
                 body=render_result,
                 partner_ids=signer.partner_id.ids,
                 subject=self.env._("New document to sign"),
@@ -346,8 +353,8 @@ class SignOcaRequestSigner(models.Model):
     partner_name = fields.Char(related="partner_id.name")
     partner_id = fields.Many2one("res.partner", required=True, ondelete="restrict")
     role_id = fields.Many2one("sign.oca.role", required=True, ondelete="restrict")
-    signed_on = fields.Datetime()
-    signature_hash = fields.Char()
+    signed_on = fields.Datetime(copy=False)
+    signature_hash = fields.Char(copy=False)
     model = fields.Char(compute="_compute_model", store=True)
     res_id = fields.Integer(compute="_compute_res_id", store=True)
     is_allow_signature = fields.Boolean(compute="_compute_is_allow_signature")
@@ -364,8 +371,41 @@ class SignOcaRequestSigner(models.Model):
         "ir.sequence", copy=False, default=lambda r: r._get_sequence()
     )
     altered_hash = fields.Boolean(compute="_compute_altered_hash")
-    latitude = fields.Float()
-    longitude = fields.Float()
+    latitude = fields.Float(copy=False)
+    longitude = fields.Float(copy=False)
+    # Whoever has the token signs as the signer, so its column is kept out of the ORM,
+    # as auth_totp does with the secret of the user.
+    access_token = fields.Char(
+        compute="_compute_access_token",
+        inverse="_inverse_access_token",
+        search=None,
+        groups="base.group_system",
+    )
+    access_url = fields.Char(groups="base.group_system")
+
+    def init(self):
+        res = super().init()
+        if not sql.column_exists(self.env.cr, self._table, "access_token"):
+            sql.create_column(self.env.cr, self._table, "access_token", "varchar")
+        return res
+
+    def _compute_access_token(self):
+        tokens = {}
+        if self.ids:
+            self.env.cr.execute(
+                "SELECT id, access_token FROM sign_oca_request_signer WHERE id IN %s",
+                (tuple(self.ids),),
+            )
+            tokens = dict(self.env.cr.fetchall())
+        for signer in self:
+            signer.access_token = tokens.get(signer._origin.id)
+
+    def _inverse_access_token(self):
+        for signer in self:
+            self.env.cr.execute(
+                "UPDATE sign_oca_request_signer SET access_token = %s WHERE id = %s",
+                (signer.access_token or None, signer.id),
+            )
 
     @api.depends("request_id.record_ref")
     def _compute_model(self):
@@ -400,6 +440,27 @@ class SignOcaRequestSigner(models.Model):
                 item.request_id.record_ref
             )
 
+    def _check_request_access(self, requests):
+        # The signers of a request may change it: once a signer is saved, it is that
+        # signer who gives the access, so this has to be checked before
+        requests.check_access("write")
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        default_request_id = self.default_get(["request_id"]).get("request_id")
+        requests = self.env["sign.oca.request"]
+        for vals in vals_list:
+            requests |= requests.browse(vals.get("request_id", default_request_id))
+        self._check_request_access(requests)
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if "request_id" in vals:
+            self._check_request_access(
+                self.env["sign.oca.request"].browse(vals["request_id"])
+            )
+        return super().write(vals)
+
     def get_info(self, access_token=False):
         # access_token is kept for API compatibility. It must never be stored:
         # whoever reads it could act as the signer.
@@ -428,7 +489,7 @@ class SignOcaRequestSigner(models.Model):
         return {
             "target": "new",
             "type": "ir.actions.act_url",
-            "url": self.access_url,
+            "url": self.sudo().access_url,
         }
 
     def action_sign(self, items, access_token=False, latitude=False, longitude=False):
@@ -442,6 +503,7 @@ class SignOcaRequestSigner(models.Model):
             )
         if self.request_id.state != "0_sent":
             raise ValidationError(self.env._("Request cannot be signed"))
+        self._check_sign_access(access_token)
         self.signed_on = fields.Datetime.now()
         # current_hash = self.request_id.current_hash
         signatory_data = self.request_id.signatory_data or {}
@@ -499,8 +561,24 @@ class SignOcaRequestSigner(models.Model):
         self.request_id.action_send_signed_request()
         return {
             "type": "ir.actions.act_url",
-            "url": self.access_url,
+            "url": self.sudo().access_url,
         }
+
+    def _check_sign_access(self, access_token=False):
+        """Only the signer, or whoever holds the signer's access token, signs."""
+        if self.is_allow_signature:
+            return
+        if (
+            access_token
+            and self.sudo().access_token
+            and consteq(access_token, self.sudo().access_token)
+        ):
+            return
+        raise AccessError(self.env._("You are not allowed to sign this document."))
+
+    def _sign_token(self, pid):
+        # sudo: the user who writes in the chatter may not read the token
+        return super(SignOcaRequestSigner, self.sudo())._sign_token(pid)
 
     def _check_signable(self, item):
         if not item["required"]:

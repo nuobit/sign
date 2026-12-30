@@ -2,6 +2,7 @@
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl).
 
 import base64
+import json
 
 from odoo.tests.common import HttpCase, tagged
 
@@ -76,6 +77,20 @@ class TestSignPortal(SignOcaCommon, HttpCase):
             val["value"] = "My Name"
             data[key] = val
 
+    def test_portal_sign_from_the_link(self):
+        """The signer signs with the link, without logging in."""
+        signer = self.request.signer_ids
+        items = {str(self.item["id"]): {"value": "My Name"}}
+        self.authenticate(None, None)
+        response = self.url_open(
+            f"/sign_oca/sign/{signer.id}/{signer.access_token}",
+            data=json.dumps({"params": {"items": items}}),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertNotIn("error", response.json())
+        self.env.invalidate_all()
+        self.assertEqual(self.request.state, "2_signed")
+
     def test_download_access(self):
         """Only signers can download a request, other users get a 404."""
         url = f"/my/sign/{self.request.id}/download"
@@ -98,3 +113,19 @@ class TestSignPortal(SignOcaCommon, HttpCase):
         self.assertIn("/web/login", response.headers["Location"])
         self.authenticate("portal", "portal")
         self.assertEqual(self.url_open("/my/sign_requests").status_code, 200)
+
+    def test_my_sign_requests_of_a_contact(self):
+        """The user of a company sees the requests of its contacts but does not sign."""
+        portal_user = self.env["res.users"].search([("login", "=", "portal")])
+        self.signer.parent_id = portal_user.partner_id
+        self.authenticate("portal", "portal")
+        content = self.url_open("/my/sign_requests").text
+        self.assertIn(f"/my/sign/{self.request.id}/download", content)
+        self.assertNotIn(self.request.signer_ids.access_token, content)
+
+    def test_my_sign_requests_own_request(self):
+        portal_user = self.env["res.users"].search([("login", "=", "portal")])
+        self.request.signer_ids.partner_id = portal_user.partner_id
+        self.authenticate("portal", "portal")
+        content = self.url_open("/my/sign_requests").text
+        self.assertIn(self.request.signer_ids.access_token, content)

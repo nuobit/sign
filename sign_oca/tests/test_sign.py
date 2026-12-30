@@ -410,3 +410,15 @@ class TestSign(SignOcaCommon, BaseCommon):
         data[key].update({"required": False, "value": ""})
         with self.assertRaises(ValidationError):
             signer.action_sign(data)
+
+    def test_duplicate_of_a_signed_request_is_to_sign(self):
+        signer, data = self._prepare_sent_request()
+        signer.action_sign(data, latitude=41.5, longitude=2.5)
+        duplicate = signer.request_id.copy()
+        self.assertFalse(duplicate.signer_ids.signed_on)
+        self.assertFalse(duplicate.signer_ids.signature_hash)
+        self.assertFalse(duplicate.signer_ids.latitude)
+        self.assertFalse(duplicate.signer_ids.longitude)
+        duplicate.action_send()
+        duplicate.signer_ids.action_sign({})
+        self.assertEqual(duplicate.state, "2_signed")
